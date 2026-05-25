@@ -29,10 +29,19 @@ final class QuizRunner: ObservableObject {
     @Published private(set) var session: Session?
     @Published private(set) var completedSummary: QuizSummary?
 
-    func start(set: StudySet, settings: QuizSettings, cards overrideCards: [StudyCard]? = nil, sourceTitle: String? = nil) {
+    func start(
+        set: StudySet,
+        settings: QuizSettings,
+        cards overrideCards: [StudyCard]? = nil,
+        sourceTitle: String? = nil,
+        questionLimit: Int? = nil
+    ) {
         var cards = overrideCards ?? set.cards
         if settings.randomizeQuestions {
             cards.shuffle()
+        }
+        if let questionLimit {
+            cards = Array(cards.prefix(max(1, min(questionLimit, cards.count))))
         }
 
         session = Session(

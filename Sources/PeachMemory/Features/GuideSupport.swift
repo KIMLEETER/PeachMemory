@@ -245,7 +245,7 @@ struct GuideOverlayCard: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help("가이드를 닫습니다. 나중에 ? 버튼으로 다시 열 수 있어요.")
+                .platformHelp("가이드를 닫습니다. 나중에 ? 버튼으로 다시 열 수 있어요.")
             }
 
             Text(step.message)
@@ -283,6 +283,8 @@ struct GuideOverlayCard: View {
 }
 
 struct ExplainedToggleRow: View {
+    @Environment(\.screenTheme) private var screenTheme
+
     let title: String
     let description: String
     let helpText: String
@@ -306,20 +308,26 @@ struct ExplainedToggleRow: View {
                 Toggle("", isOn: $isOn)
                     .labelsHidden()
                     .toggleStyle(.switch)
-                    .tint(PeachTheme.deepOrange)
-                    .help(helpText)
+                    .tint(screenTheme.deepAccent)
+                    .platformHelp(helpText)
             }
         }
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white.opacity(0.74))
+                .fill(screenTheme.secondaryButtonFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(screenTheme.cardStroke, lineWidth: 1)
+                )
         )
-        .help(helpText)
+        .platformHelp(helpText)
     }
 }
 
 struct ExplainedSliderRow: View {
+    @Environment(\.screenTheme) private var screenTheme
+
     let title: String
     let description: String
     let helpText: String
@@ -342,18 +350,22 @@ struct ExplainedSliderRow: View {
 
                 Text("\(Int((value * 100).rounded()))%")
                     .font(.headline.weight(.bold))
-                    .foregroundStyle(PeachTheme.deepOrange)
+                    .foregroundStyle(screenTheme.deepAccent)
             }
 
             Slider(value: $value, in: range, step: 0.05)
-                .tint(PeachTheme.deepOrange)
-                .help(helpText)
+                .tint(screenTheme.deepAccent)
+                .platformHelp(helpText)
         }
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white.opacity(0.74))
+                .fill(screenTheme.secondaryButtonFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(screenTheme.cardStroke, lineWidth: 1)
+                )
         )
-        .help(helpText)
+        .platformHelp(helpText)
     }
 }

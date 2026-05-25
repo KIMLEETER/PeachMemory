@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct MistakeNotebookView: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.usesNarrowLayout) private var usesNarrowLayout
     @Environment(\.screenTheme) private var screenTheme
     @EnvironmentObject private var store: StudyLibraryStore
     @EnvironmentObject private var quizRunner: QuizRunner
@@ -20,14 +22,38 @@ struct MistakeNotebookView: View {
         filteredEntries.first(where: { $0.id == selectedEntryID })
     }
 
-    var body: some View {
-        HStack(alignment: .top, spacing: 20) {
-            sidebar
-                .frame(minWidth: 320, maxWidth: 360)
+    private var isCompactLayout: Bool {
+        horizontalSizeClass == .compact || usesNarrowLayout
+    }
 
-            detailPanel
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var compactBottomPadding: CGFloat {
+        PlatformSupport.isTouchPlatform ? 96 : 20
+    }
+
+    var body: some View {
+        Group {
+            if isCompactLayout {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        sidebar
+                        detailPanel
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .padding(.top, 18)
+                    .padding(.bottom, compactBottomPadding)
+                }
+            } else {
+                HStack(alignment: .top, spacing: 20) {
+                    sidebar
+                        .frame(minWidth: 320, maxWidth: 360)
+
+                    detailPanel
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(screenTheme.backgroundGradient.ignoresSafeArea())
         .onAppear {
             if selectedEntryID == nil {
                 selectedEntryID = filteredEntries.first?.id
@@ -78,20 +104,14 @@ struct MistakeNotebookView: View {
                 }
             }
 
-            HStack(spacing: 10) {
-                Button("오답만 재시험") {
-                    startMistakeQuiz()
+            if isCompactLayout {
+                HStack(spacing: 10) {
+                    mistakeSidebarActions
                 }
-                .buttonStyle(PeachPrimaryButtonStyle())
-                .disabled(filteredEntries.isEmpty)
-                .help("현재 필터에 맞는 오답 카드만 다시 시험합니다.")
-
-                Button("비우기") {
-                    showClearConfirmation = true
+            } else {
+                HStack(spacing: 10) {
+                    mistakeSidebarActions
                 }
-                .buttonStyle(PeachSecondaryButtonStyle())
-                .disabled(filteredEntries.isEmpty)
-                .help("현재 보이는 오답 기록을 삭제합니다.")
             }
 
             if filteredEntries.isEmpty {
@@ -148,18 +168,14 @@ struct MistakeNotebookView: View {
                 }
                 .peachCard()
 
-                HStack(spacing: 12) {
-                    Button("이 카드 포함 오답 재시험") {
-                        startMistakeQuiz()
+                if isCompactLayout {
+                    HStack(spacing: 10) {
+                        entryActionButtons
                     }
-                    .buttonStyle(PeachPrimaryButtonStyle())
-                    .help("현재 카드가 포함된 오답 묶음으로 다시 시험합니다.")
-
-                    Button("이 항목 삭제") {
-                        showDeleteEntryConfirmation = true
+                } else {
+                    HStack(spacing: 12) {
+                        entryActionButtons
                     }
-                    .buttonStyle(PeachSecondaryButtonStyle())
-                    .help("현재 오답 항목을 노트에서 제거합니다.")
                 }
             }
             .peachCard()
@@ -174,6 +190,38 @@ struct MistakeNotebookView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .peachCard()
         }
+    }
+
+    @ViewBuilder
+    private var mistakeSidebarActions: some View {
+        Button(isCompactLayout ? "오답 재시험" : "오답만 재시험") {
+            startMistakeQuiz()
+        }
+        .buttonStyle(PeachPrimaryButtonStyle())
+        .disabled(filteredEntries.isEmpty)
+        .platformHelp("현재 필터에 맞는 오답 카드만 다시 시험합니다.")
+
+        Button("비우기") {
+            showClearConfirmation = true
+        }
+        .buttonStyle(PeachSecondaryButtonStyle())
+        .disabled(filteredEntries.isEmpty)
+        .platformHelp("현재 보이는 오답 기록을 삭제합니다.")
+    }
+
+    @ViewBuilder
+    private var entryActionButtons: some View {
+        Button(isCompactLayout ? "이 카드 재시험" : "이 카드 포함 오답 재시험") {
+            startMistakeQuiz()
+        }
+        .buttonStyle(PeachPrimaryButtonStyle())
+        .platformHelp("현재 카드가 포함된 오답 묶음으로 다시 시험합니다.")
+
+        Button(isCompactLayout ? "삭제" : "이 항목 삭제") {
+            showDeleteEntryConfirmation = true
+        }
+        .buttonStyle(PeachSecondaryButtonStyle())
+        .platformHelp("현재 오답 항목을 노트에서 제거합니다.")
     }
 
     private func detailRow(title: String, value: String) -> some View {

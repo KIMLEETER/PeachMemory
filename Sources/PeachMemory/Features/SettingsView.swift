@@ -1,12 +1,23 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.usesNarrowLayout) private var usesNarrowLayout
     @Environment(\.screenTheme) private var screenTheme
     @EnvironmentObject private var store: StudyLibraryStore
     @EnvironmentObject private var guideCenter: GuideCenter
 
     @State private var showAdvancedMatching = false
     @State private var showRestoreDefaultsConfirmation = false
+    @State private var showStorageDetails = false
+
+    private var isCompactLayout: Bool {
+        horizontalSizeClass == .compact || usesNarrowLayout
+    }
+
+    private var bottomPadding: CGFloat {
+        PlatformSupport.isTouchPlatform && isCompactLayout ? 96 : 0
+    }
 
     var body: some View {
         ScrollView {
@@ -17,7 +28,10 @@ struct SettingsView: View {
                 hintSection
                 storageSection
             }
+            .padding(.top, isCompactLayout ? 22 : 0)
+            .padding(.bottom, bottomPadding)
         }
+        .background(screenTheme.backgroundGradient.ignoresSafeArea())
         .confirmationDialog(
             "추천 설정으로 되돌릴까요?",
             isPresented: $showRestoreDefaultsConfirmation,
@@ -33,41 +47,71 @@ struct SettingsView: View {
     }
 
     private var headerSection: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("설정")
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
-                    .foregroundStyle(PeachTheme.text)
-
-                Text("추천값으로 시작")
-                    .font(.headline)
-                    .foregroundStyle(PeachTheme.softText)
-            }
-
-            Spacer()
-
-            HStack(spacing: 10) {
-                Button("추천값 복원") {
-                    showRestoreDefaultsConfirmation = true
+        Group {
+            if isCompactLayout {
+                VStack(alignment: .leading, spacing: 14) {
+                    settingsTitle
+                    HStack(spacing: 10) {
+                        settingsHeaderButtons
+                    }
                 }
-                .buttonStyle(PeachSecondaryButtonStyle())
-                .help("처음 사용자를 위한 추천 설정으로 되돌립니다.")
+            } else {
+                HStack(alignment: .top) {
+                    settingsTitle
 
-                Button("가이드 처음부터") {
-                    guideCenter.resetAndStart()
+                    Spacer()
+
+                    HStack(spacing: 10) {
+                        settingsHeaderButtons
+                    }
                 }
-                .buttonStyle(PeachSecondaryButtonStyle())
-                .help("앱 기능 가이드를 처음 단계부터 다시 시작합니다.")
             }
         }
-        .peachCard()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, isCompactLayout ? 4 : 0)
+        .padding(.bottom, isCompactLayout ? 2 : 0)
+    }
+
+    private var settingsTitle: some View {
+        VStack(alignment: .leading, spacing: isCompactLayout ? 5 : 8) {
+            Text("설정")
+                .font(.system(size: isCompactLayout ? 34 : 30, weight: .bold, design: .rounded))
+                .foregroundStyle(PeachTheme.text)
+
+            Text("처음엔 추천값 그대로, 필요할 때만 바꿔요.")
+                .font(isCompactLayout ? .subheadline.weight(.medium) : .headline)
+                .foregroundStyle(PeachTheme.softText)
+        }
+    }
+
+    @ViewBuilder
+    private var settingsHeaderButtons: some View {
+        if isCompactLayout {
+            compactHeaderButton("추천값") {
+                showRestoreDefaultsConfirmation = true
+            }
+
+            compactHeaderButton("가이드 보기") {
+                guideCenter.resetAndStart()
+            }
+        } else {
+            Button("추천값 복원") {
+                showRestoreDefaultsConfirmation = true
+            }
+            .buttonStyle(PeachSecondaryButtonStyle())
+            .platformHelp("처음 사용자를 위한 추천 설정으로 되돌립니다.")
+
+            Button("가이드 처음부터") {
+                guideCenter.resetAndStart()
+            }
+            .buttonStyle(PeachSecondaryButtonStyle())
+            .platformHelp("앱 기능 가이드를 처음 단계부터 다시 시작합니다.")
+        }
     }
 
     private var appearanceSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("화면 모드")
-                .font(.title2.weight(.bold))
-                .foregroundStyle(PeachTheme.text)
+            settingsSectionTitle("화면 모드")
 
             Picker("화면 모드", selection: $store.settings.appearance) {
                 ForEach(AppAppearance.allCases) { option in
@@ -86,9 +130,7 @@ struct SettingsView: View {
 
     private var gradingSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("채점 기준")
-                .font(.title2.weight(.bold))
-                .foregroundStyle(PeachTheme.text)
+            settingsSectionTitle("채점 기준")
 
             Picker("채점 모드", selection: $store.settings.strictness) {
                 ForEach(MatchStrictness.allCases) { option in
@@ -97,7 +139,7 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .tint(screenTheme.deepAccent)
-            .help("정답 판정의 전체적인 엄격도를 고릅니다.")
+            .platformHelp("정답 판정의 전체적인 엄격도를 고릅니다.")
 
             modeSummaryCard(for: store.settings.strictness)
 
@@ -126,7 +168,7 @@ struct SettingsView: View {
                 )
             }
             .buttonStyle(.plain)
-            .help("대소문자, 공백, 구두점 허용 범위를 세부 조정합니다.")
+            .platformHelp("대소문자, 공백, 구두점 허용 범위를 세부 조정합니다.")
 
             if showAdvancedMatching {
                 VStack(alignment: .leading, spacing: 12) {
@@ -159,9 +201,7 @@ struct SettingsView: View {
 
     private var hintSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("시험 진행")
-                .font(.title2.weight(.bold))
-                .foregroundStyle(PeachTheme.text)
+            settingsSectionTitle("시험 진행")
 
             ExplainedToggleRow(
                 title: "첫 오답 때 힌트 표시",
@@ -197,20 +237,50 @@ struct SettingsView: View {
 
     private var storageSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("데이터 저장 위치")
-                .font(.title2.weight(.bold))
-                .foregroundStyle(PeachTheme.text)
+            settingsSectionTitle("데이터")
 
-            Text(store.storagePath)
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(PeachTheme.softText)
-                .textSelection(.enabled)
+            Text(store.storageRecoveryNotice ?? "세트와 오답은 이 Mac에 저장됩니다.")
+                .font(.subheadline)
+                .foregroundStyle(store.storageRecoveryNotice == nil ? PeachTheme.softText : PeachTheme.danger)
 
-            Text("로컬 저장")
-                .font(.footnote)
-                .foregroundStyle(PeachTheme.softText)
+            Button(showStorageDetails ? "위치 숨기기" : "저장 위치 보기") {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    showStorageDetails.toggle()
+                }
+            }
+            .buttonStyle(PeachSecondaryButtonStyle())
+
+            if showStorageDetails {
+                Text(store.storagePath)
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(PeachTheme.softText)
+                    .textSelection(.enabled)
+            }
         }
         .peachCard()
+    }
+
+    private func settingsSectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font((isCompactLayout ? Font.headline : Font.title2).weight(.bold))
+            .foregroundStyle(PeachTheme.text)
+    }
+
+    private func compactHeaderButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.subheadline.weight(.bold))
+            .foregroundStyle(screenTheme.secondaryButtonText)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(screenTheme.secondaryButtonFill.opacity(0.86))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .stroke(screenTheme.cardStroke, lineWidth: 1)
+                    )
+            )
+            .buttonStyle(.plain)
     }
 
     private func modeSummaryCard(for strictness: MatchStrictness) -> some View {

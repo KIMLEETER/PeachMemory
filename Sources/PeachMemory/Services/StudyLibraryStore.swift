@@ -1,12 +1,55 @@
 import Combine
 import Foundation
 
+enum ImportIssueSeverity: String, Codable, Hashable {
+    case warning
+    case error
+}
+
+struct ImportIssue: Identifiable, Hashable {
+    var id = UUID()
+    var rowNumber: Int?
+    var message: String
+    var rawValues: [String]
+    var severity: ImportIssueSeverity = .warning
+}
+
+struct ImportPreview: Hashable {
+    var sourceName: String?
+    var sets: [StudySet]
+    var issues: [ImportIssue]
+
+    var totalCardCount: Int {
+        sets.reduce(0) { $0 + $1.cardCount }
+    }
+
+    var hasImportableContent: Bool {
+        totalCardCount > 0
+    }
+}
+
+private struct ImportColumnMap {
+    var setTitle: Int?
+    var cardType: Int?
+    var prompt: Int?
+    var acceptedAnswers: Int?
+    var gradingKeywords: Int?
+    var hint: Int?
+    var note: Int?
+    var tags: Int?
+    var duplicates: [String] = []
+    var usesHeader: Bool = true
+}
+
 @MainActor
 final class StudyLibraryStore: ObservableObject {
     enum ImportError: LocalizedError {
         case emptyFile
         case missingHeader
         case missingRequiredColumns
+        case duplicateColumns([String])
+        case unreadableText
+        case noImportableRows([ImportIssue])
 
         var errorDescription: String? {
             switch self {
@@ -16,6 +59,15 @@ final class StudyLibraryStore: ObservableObject {
                 return "CSV 첫 줄에 헤더가 필요해요."
             case .missingRequiredColumns:
                 return "필수 컬럼은 set_title, card_type, prompt, accepted_answers 입니다."
+            case .duplicateColumns(let columns):
+                return "중복된 CSV 컬럼이 있어요: \(columns.joined(separator: ", "))"
+            case .unreadableText:
+                return "CSV 파일을 읽을 수 없어요. UTF-8 또는 UTF-16 형식인지 확인해 주세요."
+            case .noImportableRows(let issues):
+                if let firstIssue = issues.first {
+                    return firstIssue.message
+                }
+                return "가져올 수 있는 문항이 없어요."
             }
         }
     }
@@ -32,11 +84,15 @@ final class StudyLibraryStore: ObservableObject {
         didSet { persistIfReady() }
     }
 
+    @Published private(set) var storageRecoveryNotice: String?
+
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private var isReadyToPersist = false
+    private let storageURL: URL
 
-    init() {
+    init(storageURL: URL? = nil) {
+        self.storageURL = storageURL ?? Self.defaultStorageURL
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         load()
     }
@@ -59,6 +115,37 @@ final class StudyLibraryStore: ObservableObject {
     func deleteSet(id: UUID) {
         studySets.removeAll { $0.id == id }
         mistakes.removeAll { $0.setID == id }
+    }
+
+    func splitSet(id: UUID, chunkSize: Int) -> [StudySet] {
+        guard let setIndex = studySets.firstIndex(where: { $0.id == id }) else { return [] }
+
+        let sourceSet = studySets[setIndex]
+        let safeChunkSize = max(1, min(chunkSize, sourceSet.cards.count))
+        guard sourceSet.cards.count > safeChunkSize else { return [] }
+
+        let chunkCount = Int(ceil(Double(sourceSet.cards.count) / Double(safeChunkSize)))
+        var newSets: [StudySet] = []
+
+        for (offset, startIndex) in stride(from: 0, to: sourceSet.cards.count, by: safeChunkSize).enumerated() {
+            let endIndex = min(startIndex + safeChunkSize, sourceSet.cards.count)
+            let cards = sourceSet.cards[startIndex..<endIndex].map(clonedCardForDerivedSet)
+            let title = uniqueTitle(basedOn: "\(sourceSet.title) \(offset + 1)/\(chunkCount)")
+            let overview = sourceSet.overview.trimmed.isEmpty
+                ? "원본 세트를 \(safeChunkSize)문항씩 나눈 분할 세트입니다."
+                : "\(sourceSet.overview.trimmed)\n분할 세트 \(offset + 1)/\(chunkCount)"
+
+            newSets.append(
+                StudySet(
+                    title: title,
+                    overview: overview,
+                    cards: cards
+                )
+            )
+        }
+
+        studySets.insert(contentsOf: newSets, at: min(setIndex + 1, studySets.count))
+        return newSets
     }
 
     func addCard(_ card: StudyCard, to setID: UUID) {
@@ -90,78 +177,104 @@ final class StudyLibraryStore: ObservableObject {
     }
 
     func importSets(from url: URL) throws -> [StudySet] {
-        let text = try String(contentsOf: url, encoding: .utf8)
+        let preview = try previewImport(from: url)
+        return try commitImportPreview(preview)
+    }
+
+    func importSets(fromText text: String, sourceName: String? = nil) throws -> [StudySet] {
+        let preview = try previewImport(fromText: text, sourceName: sourceName)
+        return try commitImportPreview(preview)
+    }
+
+    func previewImport(from url: URL) throws -> ImportPreview {
+        let text = try readImportText(from: url)
+        return try previewImport(fromText: text, sourceName: url.deletingPathExtension().lastPathComponent)
+    }
+
+    func previewImport(fromText text: String, sourceName: String? = nil) throws -> ImportPreview {
         let rows = CSVCodec.decode(text)
 
         guard !rows.isEmpty else {
             throw ImportError.emptyFile
         }
 
-        let headers = rows[0].map { $0.trimmed.lowercased() }
-        guard !headers.isEmpty else {
+        guard rows.contains(where: { row in row.contains { !$0.trimmed.isEmpty } }) else {
             throw ImportError.missingHeader
         }
 
-        let required = ["set_title", "card_type", "prompt", "accepted_answers"]
-        guard required.allSatisfy(headers.contains) else {
-            throw ImportError.missingRequiredColumns
+        let columnMap = resolveImportColumns(for: rows)
+        let dataRows = columnMap.usesHeader ? Array(rows.dropFirst()) : rows
+        var issues = columnMap.duplicates.map {
+            ImportIssue(rowNumber: 1, message: "같은 의미의 열이 중복되어 있어요: \($0)", rawValues: rows.first ?? [], severity: .error)
         }
-
-        let columnIndex = Dictionary(uniqueKeysWithValues: headers.enumerated().map { ($0.element, $0.offset) })
         var grouped: [String: [StudyCard]] = [:]
 
-        for row in rows.dropFirst() {
-            guard let title = value(for: "set_title", in: row, with: columnIndex)?.trimmed, !title.isEmpty else {
+        for (offset, row) in dataRows.enumerated() {
+            let rowNumber = offset + (columnMap.usesHeader ? 2 : 1)
+            guard row.contains(where: { !$0.trimmed.isEmpty }) else {
                 continue
             }
 
-            let typeValue = value(for: "card_type", in: row, with: columnIndex)?.trimmed.lowercased() ?? CardType.wordMeaning.rawValue
-            let type = CardType(rawValue: typeValue) ?? .wordMeaning
-            let prompt = value(for: "prompt", in: row, with: columnIndex)?.trimmed ?? ""
-            let answersText = value(for: "accepted_answers", in: row, with: columnIndex) ?? ""
-            let keywordsText = value(for: "grading_keywords", in: row, with: columnIndex) ?? ""
-            let hint = value(for: "hint", in: row, with: columnIndex)?.trimmed ?? ""
-            let note = value(for: "note", in: row, with: columnIndex)?.trimmed ?? ""
-            let tagsText = value(for: "tags", in: row, with: columnIndex) ?? ""
+            let fallbackSetTitle = sourceName?.trimmed.isEmpty == false ? sourceName!.trimmed : "가져온 세트"
+            let title = value(at: columnMap.setTitle, in: row)?.trimmed
+            let setTitle = title?.isEmpty == false ? title! : fallbackSetTitle
+            let type = cardType(from: value(at: columnMap.cardType, in: row))
+            let prompt = value(at: columnMap.prompt, in: row)?.trimmed ?? ""
+            let answersText = value(at: columnMap.acceptedAnswers, in: row) ?? ""
+            let keywordsText = value(at: columnMap.gradingKeywords, in: row) ?? ""
+            let hint = value(at: columnMap.hint, in: row)?.trimmed ?? ""
+            let note = value(at: columnMap.note, in: row)?.trimmed ?? ""
+            let tagsText = value(at: columnMap.tags, in: row) ?? ""
 
             let card = StudyCard(
                 type: type,
                 prompt: prompt,
-                acceptedAnswers: answersText
-                    .split(separator: "|")
-                    .map { String($0).trimmed }
-                    .filter { !$0.isEmpty },
-                gradingKeywords: keywordsText
-                    .split(separator: "|")
-                    .map { String($0).trimmed }
-                    .filter { !$0.isEmpty },
+                acceptedAnswers: splitMultiValue(answersText),
+                gradingKeywords: splitMultiValue(keywordsText),
                 hint: hint,
                 note: note,
-                tags: tagsText
-                    .split(separator: "|")
-                    .map { String($0).trimmed }
-                    .filter { !$0.isEmpty }
+                tags: splitMultiValue(tagsText)
             )
 
             guard card.isValid else {
+                let missing = prompt.isEmpty ? "문항" : "정답"
+                issues.append(
+                    ImportIssue(
+                        rowNumber: rowNumber,
+                        message: "\(missing)이 비어 있어 건너뛰었어요.",
+                        rawValues: row
+                    )
+                )
                 continue
             }
 
-            grouped[title, default: []].append(card)
+            grouped[setTitle, default: []].append(card)
         }
 
-        let importedSets = grouped
+        let previewSets = grouped
             .sorted { $0.key < $1.key }
             .map { title, cards in
                 StudySet(
                     title: uniqueTitle(basedOn: title),
-                    overview: "CSV로 가져온 세트",
+                    overview: sourceName.map { "가져오기 미리보기 · \($0)" } ?? "가져오기 미리보기",
                     cards: cards
                 )
             }
 
-        guard !importedSets.isEmpty else {
-            throw ImportError.emptyFile
+        return ImportPreview(sourceName: sourceName, sets: previewSets, issues: issues)
+    }
+
+    func commitImportPreview(_ preview: ImportPreview) throws -> [StudySet] {
+        guard preview.hasImportableContent else {
+            throw ImportError.noImportableRows(preview.issues)
+        }
+
+        let importedSets = preview.sets.map { previewSet in
+            StudySet(
+                title: uniqueTitle(basedOn: previewSet.title),
+                overview: preview.sourceName.map { "가져온 세트 · \($0)" } ?? "가져온 세트",
+                cards: previewSet.cards.map(clonedCardForDerivedSet)
+            )
         }
 
         studySets.insert(contentsOf: importedSets, at: 0)
@@ -169,49 +282,71 @@ final class StudyLibraryStore: ObservableObject {
     }
 
     func templateCSVText() -> String {
-        let rows = [
-            ["set_title", "card_type", "prompt", "accepted_answers", "grading_keywords", "hint", "note", "tags"],
-            [
-                "영단어 기본",
-                CardType.wordMeaning.rawValue,
-                CardType.wordMeaning.examplePrompt,
-                CardType.wordMeaning.exampleAnswer,
-                "버리다|포기",
-                CardType.wordMeaning.exampleHint,
-                CardType.wordMeaning.exampleNote,
-                "수능|빈출"
-            ],
-            [
-                "구문 파싱",
-                CardType.parsing.rawValue,
-                CardType.parsing.examplePrompt,
-                CardType.parsing.exampleAnswer,
-                "도착하자마자|비|시작",
-                CardType.parsing.exampleHint,
-                CardType.parsing.exampleNote,
-                "구문|도치"
-            ]
-        ]
+        let rows = [templateHeaderRow, templateWordExampleRow, templateParsingExampleRow]
 
         return CSVCodec.encode(rows)
     }
 
+    func emptyTemplateCSVText() -> String {
+        CSVCodec.encode([templateHeaderRow])
+    }
+
+    private var templateHeaderRow: [String] {
+        ["set_title", "card_type", "prompt", "accepted_answers", "grading_keywords", "hint", "note", "tags"]
+    }
+
+    private var templateWordExampleRow: [String] {
+        [
+            "영단어 기본",
+            CardType.wordMeaning.rawValue,
+            CardType.wordMeaning.examplePrompt,
+            CardType.wordMeaning.exampleAnswer,
+            "버리다|포기",
+            CardType.wordMeaning.exampleHint,
+            CardType.wordMeaning.exampleNote,
+            "수능|빈출"
+        ]
+    }
+
+    private var templateParsingExampleRow: [String] {
+        [
+            "구문 파싱",
+            CardType.parsing.rawValue,
+            CardType.parsing.examplePrompt,
+            CardType.parsing.exampleAnswer,
+            "도착하자마자|비|시작",
+            CardType.parsing.exampleHint,
+            CardType.parsing.exampleNote,
+            "구문|도치"
+        ]
+    }
+
     func csvText(for set: StudySet) -> String {
-        let header = [["set_title", "card_type", "prompt", "accepted_answers", "grading_keywords", "hint", "note", "tags"]]
-        let rows = set.cards.map { card in
-            [
-                set.title,
-                card.type.rawValue,
-                card.prompt,
-                card.normalizedAnswers.joined(separator: "|"),
-                card.normalizedKeywords.joined(separator: "|"),
-                card.hint,
-                card.note,
-                card.tags.joined(separator: "|")
-            ]
+        csvText(for: [set])
+    }
+
+    func csvText(for sets: [StudySet]) -> String {
+        let header = [templateHeaderRow]
+        let rows = sets.flatMap { set in
+            set.cards.map { card in
+                csvRow(for: card, in: set)
+            }
         }
 
         return CSVCodec.encode(header + rows)
+    }
+
+    private func csvRow(for card: StudyCard, in set: StudySet) -> [String] {
+        [
+            set.title,
+            card.type.rawValue,
+            card.prompt,
+            card.normalizedAnswers.joined(separator: "|"),
+            card.normalizedKeywords.joined(separator: "|"),
+            card.hint,
+            card.note,
+            card.tags.joined(separator: "|")
+        ]
     }
 
     func latestMistakes(for setID: UUID? = nil) -> [MistakeEntry] {
@@ -303,10 +438,11 @@ final class StudyLibraryStore: ObservableObject {
             settings = snapshot.settings
             mistakes = snapshot.mistakes
         } catch {
+            recoverFromStorageLoadFailure(error)
+            storageRecoveryNotice = "저장 파일을 읽지 못해 백업을 만들고 새로 시작했어요."
             studySets = StudySet.samples
             settings = QuizSettings()
             mistakes = []
-            persist()
         }
     }
 
@@ -357,7 +493,188 @@ final class StudyLibraryStore: ObservableObject {
         return row[index]
     }
 
-    private var storageURL: URL {
+    private func normalizedHeader(_ header: String) -> String {
+        header
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
+            .trimmed
+            .lowercased()
+    }
+
+    private func resolveImportColumns(for rows: [[String]]) -> ImportColumnMap {
+        let headers = rows.first?.map(normalizedHeader) ?? []
+        let headerMap = headerColumnMap(from: headers)
+        let hasUsefulHeader = headerMap.prompt != nil || headerMap.acceptedAnswers != nil || headerMap.setTitle != nil
+
+        if hasUsefulHeader {
+            return headerMap
+        }
+
+        let widestRowCount = rows.map(\.count).max() ?? 0
+        if widestRowCount <= 2 {
+            return ImportColumnMap(prompt: 0, acceptedAnswers: 1, usesHeader: false)
+        }
+        if widestRowCount == 3 {
+            return ImportColumnMap(setTitle: 0, prompt: 1, acceptedAnswers: 2, usesHeader: false)
+        }
+        return ImportColumnMap(setTitle: 0, cardType: 1, prompt: 2, acceptedAnswers: 3, gradingKeywords: 4, hint: 5, note: 6, tags: 7, usesHeader: false)
+    }
+
+    private func headerColumnMap(from headers: [String]) -> ImportColumnMap {
+        var columnMap = ImportColumnMap()
+        var seenCanonicalNames: [String: String] = [:]
+
+        for (index, header) in headers.enumerated() {
+            guard let canonicalName = canonicalImportColumnName(for: header) else { continue }
+
+            if let originalName = seenCanonicalNames[canonicalName] {
+                columnMap.duplicates.append(originalName)
+                continue
+            }
+
+            seenCanonicalNames[canonicalName] = header
+            switch canonicalName {
+            case "set_title":
+                columnMap.setTitle = index
+            case "card_type":
+                columnMap.cardType = index
+            case "prompt":
+                columnMap.prompt = index
+            case "accepted_answers":
+                columnMap.acceptedAnswers = index
+            case "grading_keywords":
+                columnMap.gradingKeywords = index
+            case "hint":
+                columnMap.hint = index
+            case "note":
+                columnMap.note = index
+            case "tags":
+                columnMap.tags = index
+            default:
+                break
+            }
+        }
+
+        return columnMap
+    }
+
+    private func canonicalImportColumnName(for header: String) -> String? {
+        switch header {
+        case "set_title", "set", "set name", "title", "세트", "세트명", "묶음":
+            return "set_title"
+        case "card_type", "type", "유형", "문항 유형", "카드 유형":
+            return "card_type"
+        case "prompt", "question", "word", "sentence", "문항", "문제", "단어", "원어", "문장":
+            return "prompt"
+        case "accepted_answers", "answer", "answers", "meaning", "translation", "뜻", "정답", "해석", "대표 해석":
+            return "accepted_answers"
+        case "grading_keywords", "keywords", "keyword", "키워드", "핵심 키워드", "채점 키워드":
+            return "grading_keywords"
+        case "hint", "힌트":
+            return "hint"
+        case "note", "memo", "메모", "보충", "설명":
+            return "note"
+        case "tags", "tag", "태그":
+            return "tags"
+        default:
+            return nil
+        }
+    }
+
+    private func value(at index: Int?, in row: [String]) -> String? {
+        guard let index, index < row.count else {
+            return nil
+        }
+        return row[index]
+    }
+
+    private func cardType(from rawValue: String?) -> CardType {
+        let normalized = rawValue?.trimmed.lowercased() ?? ""
+        switch normalized {
+        case CardType.parsing.rawValue.lowercased(), "parse", "parsing", "sentence", "문장", "파싱", "구문":
+            return .parsing
+        default:
+            return .wordMeaning
+        }
+    }
+
+    private func splitMultiValue(_ text: String) -> [String] {
+        text
+            .split(whereSeparator: { character in
+                character == "|" || character == "\n" || character == ";"
+            })
+            .map { String($0).trimmed }
+            .filter { !$0.isEmpty }
+    }
+
+    private func buildColumnIndex(from headers: [String]) -> (map: [String: Int], duplicates: [String]) {
+        var indexMap: [String: Int] = [:]
+        var duplicates: Set<String> = []
+
+        for (index, header) in headers.enumerated() {
+            guard !header.isEmpty else { continue }
+
+            if indexMap[header] != nil {
+                duplicates.insert(header)
+                continue
+            }
+
+            indexMap[header] = index
+        }
+
+        return (indexMap, duplicates.sorted())
+    }
+
+    private func clonedCardForDerivedSet(from card: StudyCard) -> StudyCard {
+        var cloned = card
+        cloned.id = UUID()
+        cloned.createdAt = .now
+        cloned.updatedAt = .now
+        return cloned
+    }
+
+    private func readImportText(from url: URL) throws -> String {
+        let data = try Data(contentsOf: url)
+        let encodings: [String.Encoding] = [
+            .utf8,
+            .unicode,
+            .utf16,
+            .utf16LittleEndian,
+            .utf16BigEndian,
+            .utf32,
+            .utf32LittleEndian,
+            .utf32BigEndian
+        ]
+
+        for encoding in encodings {
+            if let text = String(data: data, encoding: encoding) {
+                return text
+            }
+        }
+
+        throw ImportError.unreadableText
+    }
+
+    private func recoverFromStorageLoadFailure(_ error: Error) {
+        guard FileManager.default.fileExists(atPath: storageURL.path) else { return }
+
+        let backupURL = storageURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("library.failed-\(Self.backupTimestamp()).json")
+
+        do {
+            try FileManager.default.moveItem(at: storageURL, to: backupURL)
+        } catch {
+            // If backup fails, keep the original file untouched rather than deleting user data.
+        }
+    }
+
+    private static func backupTimestamp() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter.string(from: .now)
+    }
+
+    private static var defaultStorageURL: URL {
         let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory())
         return baseURL

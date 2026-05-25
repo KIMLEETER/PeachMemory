@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 
 struct QuizView: View {
@@ -20,6 +22,8 @@ struct QuizView: View {
 
     let isActive: Bool
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.usesNarrowLayout) private var usesNarrowLayout
     @Environment(\.screenTheme) private var screenTheme
     @EnvironmentObject private var store: StudyLibraryStore
     @EnvironmentObject private var quizRunner: QuizRunner
@@ -29,15 +33,114 @@ struct QuizView: View {
     @State private var keyMonitor: Any?
     @State private var showSummaryDetails = false
     @State private var summaryResultFilter: SummaryResultFilter = .incorrectOnly
+    @State private var useQuestionLimit = false
+    @State private var limitedQuestionCount = 20
+    @FocusState private var answerIsFocused: Bool
+    private let quickQuestionCounts = [3, 5, 10, 20]
+
+    private var selectedStartSet: StudySet? {
+        store.studySets.first { set in
+            set.id == selectedSetID && !set.cards.isEmpty
+        }
+    }
 
     private var answerBinding: Binding<String> {
         Binding(
             get: { quizRunner.session?.answerText ?? "" },
-            set: { quizRunner.updateAnswer($0) }
+            set: { newValue in
+                #if os(iOS)
+                if newValue.contains("\n") {
+                    let cleanedAnswer = newValue
+                        .replacingOccurrences(of: "\n", with: "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    quizRunner.updateAnswer(cleanedAnswer)
+                    if let session = quizRunner.session {
+                        performPrimaryAction(for: session)
+                    }
+                    dismissAnswerKeyboard()
+                } else {
+                    quizRunner.updateAnswer(newValue)
+                }
+                #else
+                quizRunner.updateAnswer(newValue)
+                #endif
+            }
         )
     }
 
+    private var isCompactLayout: Bool {
+        horizontalSizeClass == .compact || usesNarrowLayout
+    }
+
+    private var compactBottomPadding: CGFloat {
+        if PlatformSupport.isTouchPlatform {
+            return isActiveQuizInProgress ? 36 : 96
+        }
+        return 20
+    }
+
+    private var isActiveQuizInProgress: Bool {
+        guard let session = quizRunner.session else { return false }
+        return !session.cards.isEmpty && !session.isFinished
+    }
+
     var body: some View {
+        Group {
+            if isCompactLayout {
+                ScrollView {
+                    quizContent
+                        .padding(.top, 18)
+                        .padding(.bottom, compactBottomPadding)
+                }
+                .peachScrollDismissesKeyboard()
+            } else {
+                quizContent
+                    .padding(.top, 0)
+                    .padding(.bottom, 0)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            screenTheme.backgroundGradient
+                .ignoresSafeArea()
+                .onTapGesture {
+                    dismissAnswerKeyboard()
+                }
+        )
+        .peachTabBarHidden(isActiveQuizInProgress)
+        .onAppear {
+            if isActive {
+                installKeyboardMonitorIfNeeded()
+            }
+            if selectedSetID == nil {
+                selectedSetID = store.studySets.first(where: { !$0.cards.isEmpty })?.id
+            }
+            syncQuestionLimit()
+        }
+        .onChange(of: isActive) { isNowActive in
+            if isNowActive {
+                installKeyboardMonitorIfNeeded()
+            } else {
+                removeKeyboardMonitor()
+            }
+        }
+        .onChange(of: selectedSetID) { _ in
+            syncQuestionLimit()
+        }
+        .onChange(of: quizRunner.completedSummary?.sessionID) { newValue in
+            guard let summary = quizRunner.completedSummary else { return }
+            guard appliedSummaryID != newValue else { return }
+            store.apply(summary: summary)
+            appliedSummaryID = newValue
+            showSummaryDetails = false
+            summaryResultFilter = .incorrectOnly
+        }
+        .onDisappear {
+            removeKeyboardMonitor()
+        }
+    }
+
+    private var quizContent: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("시험")
                 .font(.system(size: 30, weight: .bold, design: .rounded))
@@ -58,32 +161,6 @@ struct QuizView: View {
                 startView
             }
         }
-        .onAppear {
-            if isActive {
-                installKeyboardMonitorIfNeeded()
-            }
-            if selectedSetID == nil {
-                selectedSetID = store.studySets.first?.id
-            }
-        }
-        .onChange(of: isActive) { isNowActive in
-            if isNowActive {
-                installKeyboardMonitorIfNeeded()
-            } else {
-                removeKeyboardMonitor()
-            }
-        }
-        .onChange(of: quizRunner.completedSummary?.sessionID) { newValue in
-            guard let summary = quizRunner.completedSummary else { return }
-            guard appliedSummaryID != newValue else { return }
-            store.apply(summary: summary)
-            appliedSummaryID = newValue
-            showSummaryDetails = false
-            summaryResultFilter = .incorrectOnly
-        }
-        .onDisappear {
-            removeKeyboardMonitor()
-        }
     }
 
     private var startView: some View {
@@ -92,24 +169,25 @@ struct QuizView: View {
                 .font(.title2.weight(.bold))
                 .foregroundStyle(PeachTheme.text)
 
-            HStack(spacing: 16) {
-                Picker("세트 선택", selection: $selectedSetID) {
-                    ForEach(store.studySets.filter { !$0.cards.isEmpty }) { set in
-                        Text("\(set.title) (\(set.cardCount)문항)")
-                            .tag(Optional(set.id))
+            if store.studySets.allSatisfy(\.cards.isEmpty) {
+                Text("카드를 추가하면 바로 시험을 볼 수 있어요.")
+                    .foregroundStyle(PeachTheme.softText)
+            } else {
+                if isCompactLayout {
+                    VStack(alignment: .leading, spacing: 12) {
+                        setPicker
+                        startQuizButton
+                    }
+                } else {
+                    HStack(spacing: 16) {
+                        setPicker
+                        startQuizButton
                     }
                 }
-                .frame(maxWidth: 420)
-                .tint(screenTheme.deepAccent)
 
-                Button("시험 시작") {
-                    guard let selectedSetID,
-                          let set = store.studySets.first(where: { $0.id == selectedSetID }) else { return }
-                    quizRunner.start(set: set, settings: store.settings)
+                if let selectedStartSet {
+                    questionCountPicker(for: selectedStartSet)
                 }
-                .buttonStyle(PeachPrimaryButtonStyle())
-                .disabled(selectedSetID == nil)
-                .help("선택한 세트로 시험을 시작합니다.")
             }
 
             Text("채점 \(store.settings.strictness.title) · 힌트 \(store.settings.showHintOnFirstMiss ? "On" : "Off")")
@@ -127,11 +205,67 @@ struct QuizView: View {
                     )
                 }
                 .buttonStyle(PeachSecondaryButtonStyle())
-                .help("오답노트에 있는 카드만 다시 시험합니다.")
+                .platformHelp("오답노트에 있는 카드만 다시 시험합니다.")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .peachCard()
+    }
+
+    private func syncQuestionLimit() {
+        guard let selectedStartSet else {
+            useQuestionLimit = false
+            limitedQuestionCount = 20
+            return
+        }
+
+        guard selectedStartSet.cardCount > 0 else {
+            useQuestionLimit = false
+            limitedQuestionCount = 20
+            return
+        }
+
+        limitedQuestionCount = min(max(limitedQuestionCount, 1), selectedStartSet.cardCount)
+        if limitedQuestionCount >= selectedStartSet.cardCount {
+            useQuestionLimit = false
+        }
+    }
+
+    private func questionCountPicker(for set: StudySet) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("오늘은 몇 문제만 볼까요?")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(PeachTheme.text)
+
+            HStack(spacing: 8) {
+                ForEach(quickQuestionCounts.filter { $0 < set.cardCount }, id: \.self) { count in
+                    questionCountButton(title: "\(count)", isSelected: useQuestionLimit && limitedQuestionCount == count) {
+                        useQuestionLimit = true
+                        limitedQuestionCount = count
+                    }
+                }
+
+                questionCountButton(title: "전체", isSelected: !useQuestionLimit) {
+                    useQuestionLimit = false
+                    limitedQuestionCount = set.cardCount
+                }
+            }
+
+            Text(useQuestionLimit ? "\(limitedQuestionCount)문제만 가볍게 시작해요." : "전체 \(set.cardCount)문제를 봅니다.")
+                .font(.footnote)
+                .foregroundStyle(PeachTheme.softText)
+        }
+    }
+
+    @ViewBuilder
+    private func questionCountButton(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        if isSelected {
+            Button(title, action: action)
+                .buttonStyle(PeachPrimaryButtonStyle())
+        } else {
+            Button(title, action: action)
+                .buttonStyle(PeachSecondaryButtonStyle())
+        }
     }
 
     private func activeQuizView(_ session: QuizRunner.Session) -> some View {
@@ -192,6 +326,7 @@ struct QuizView: View {
                     .font(.body)
                     .foregroundStyle(PeachTheme.text)
                     .tint(screenTheme.deepAccent)
+                    .focused($answerIsFocused)
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 150)
                     .padding(10)
@@ -203,7 +338,7 @@ struct QuizView: View {
                                     .stroke(screenTheme.cardStroke, lineWidth: 1)
                             )
                     )
-                    .help("여기에 뜻이나 해석을 적습니다. 첫 제출 후 힌트를 본 뒤 다시 제출할 수 있어요.")
+                    .platformHelp("여기에 뜻이나 해석을 적습니다. 첫 제출 후 힌트를 본 뒤 다시 제출할 수 있어요.")
 
                 feedbackPanel(
                     for: session.feedback,
@@ -253,10 +388,10 @@ struct QuizView: View {
             )
         case .reviewSuggested(let expectedAnswer, let reason, _, _):
             VStack(alignment: .leading, spacing: 8) {
-                Text("애매한 답안")
+                Text("거의 맞았어요")
                     .font(.headline)
                     .foregroundStyle(screenTheme.deepAccent)
-                Text(reason)
+                Text("\(reason) 정답으로 볼까요?")
                     .foregroundStyle(PeachTheme.text)
                 Text("기준 답: \(expectedAnswer)")
                     .font(.footnote.weight(.semibold))
@@ -330,22 +465,12 @@ struct QuizView: View {
                 )
             }
 
-            HStack(spacing: 16) {
-                MetricCard(
-                    title: "정답",
-                    value: "\(summary.correctCount)",
-                    subtitle: "힌트 사용 정답도 포함"
-                )
-                MetricCard(
-                    title: "오답",
-                    value: "\(summary.incorrectCount)",
-                    subtitle: "오답노트에 자동 저장"
-                )
-                MetricCard(
-                    title: "정답률",
-                    value: "\(Int((Double(summary.correctCount) / Double(max(summary.totalQuestions, 1)) * 100).rounded()))%",
-                    subtitle: "설정한 채점 기준을 반영한 결과"
-                )
+            if isCompactLayout {
+                compactSummaryMetrics(summary)
+            } else {
+                HStack(spacing: 16) {
+                    summaryMetricCards(summary)
+                }
             }
 
             VStack(alignment: .leading, spacing: 12) {
@@ -408,72 +533,170 @@ struct QuizView: View {
             }
             .peachCard()
 
-            HStack(spacing: 12) {
-                Button("같은 세트 다시 풀기") {
-                    guard let setID = summary.setID,
-                          let set = store.studySets.first(where: { $0.id == setID }) else { return }
-                    quizRunner.start(set: set, settings: store.settings)
-                }
-                .buttonStyle(PeachPrimaryButtonStyle())
+            if isCompactLayout {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        summaryActionButtons(summary)
+                    }
 
-                Button("이번 오답만 다시 풀기") {
-                    let missedCards = summary.results
-                        .filter { !$0.isCorrect }
-                        .map(\.card)
-                    guard !missedCards.isEmpty else { return }
-                    quizRunner.startMistakeReview(
-                        title: "\(summary.setTitle) 오답 재시험",
-                        setID: summary.setID,
-                        cards: missedCards,
-                        settings: store.settings
-                    )
+                    VStack(alignment: .leading, spacing: 10) {
+                        summaryActionButtons(summary)
+                    }
                 }
-                .buttonStyle(PeachSecondaryButtonStyle())
-                .disabled(summary.incorrectCount == 0)
-
-                Button("끝내기") {
-                    quizRunner.endSession()
+            } else {
+                HStack(spacing: 12) {
+                    summaryActionButtons(summary)
                 }
-                .buttonStyle(PeachSecondaryButtonStyle())
             }
         }
         .peachCard()
+    }
+
+    private var setPicker: some View {
+        Picker("세트 선택", selection: $selectedSetID) {
+            ForEach(store.studySets.filter { !$0.cards.isEmpty }) { set in
+                Text("\(set.title) (\(set.cardCount)문항)")
+                    .tag(Optional(set.id))
+            }
+        }
+        .frame(maxWidth: 420)
+        .tint(screenTheme.deepAccent)
+    }
+
+    private var startQuizButton: some View {
+        Button("시험 시작") {
+            guard let selectedSetID,
+                  let set = store.studySets.first(where: { $0.id == selectedSetID }) else { return }
+            let questionLimit = useQuestionLimit ? limitedQuestionCount : nil
+            let sourceTitle = questionLimit.map { "선택 출제 · \($0)문항" }
+            quizRunner.start(
+                set: set,
+                settings: store.settings,
+                sourceTitle: sourceTitle,
+                questionLimit: questionLimit
+            )
+        }
+        .buttonStyle(PeachPrimaryButtonStyle())
+        .disabled(selectedSetID == nil)
+        .platformHelp("선택한 세트로 시험을 시작합니다.")
+    }
+
+    @ViewBuilder
+    private func summaryMetricCards(_ summary: QuizSummary) -> some View {
+        MetricCard(
+            title: "정답",
+            value: "\(summary.correctCount)",
+            subtitle: "힌트 사용 정답도 포함"
+        )
+        MetricCard(
+            title: "오답",
+            value: "\(summary.incorrectCount)",
+            subtitle: "오답노트에 자동 저장"
+        )
+        MetricCard(
+            title: "정답률",
+            value: "\(Int((Double(summary.correctCount) / Double(max(summary.totalQuestions, 1)) * 100).rounded()))%",
+            subtitle: "설정한 채점 기준을 반영한 결과"
+        )
+    }
+
+    private func compactSummaryMetrics(_ summary: QuizSummary) -> some View {
+        HStack(spacing: 8) {
+            compactSummaryMetric(title: "정답", value: "\(summary.correctCount)")
+            compactSummaryMetric(title: "오답", value: "\(summary.incorrectCount)")
+            compactSummaryMetric(
+                title: "정답률",
+                value: "\(Int((Double(summary.correctCount) / Double(max(summary.totalQuestions, 1)) * 100).rounded()))%"
+            )
+        }
+    }
+
+    private func compactSummaryMetric(title: String, value: String) -> some View {
+        HStack(spacing: 7) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(PeachTheme.softText)
+            Text(value)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(PeachTheme.text)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .background(
+            Capsule(style: .continuous)
+                .fill(screenTheme.secondaryButtonFill)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .stroke(screenTheme.cardStroke, lineWidth: 1)
+                )
+        )
+    }
+
+    @ViewBuilder
+    private func summaryActionButtons(_ summary: QuizSummary) -> some View {
+        Button(isCompactLayout ? "다시 풀기" : "같은 세트 다시 풀기") {
+            guard let setID = summary.setID,
+                  let set = store.studySets.first(where: { $0.id == setID }) else { return }
+            quizRunner.start(set: set, settings: store.settings)
+        }
+        .buttonStyle(PeachPrimaryButtonStyle())
+
+        Button(isCompactLayout ? "오답만" : "이번 오답만 다시 풀기") {
+            let missedCards = summary.results
+                .filter { !$0.isCorrect }
+                .map(\.card)
+            guard !missedCards.isEmpty else { return }
+            quizRunner.startMistakeReview(
+                title: "\(summary.setTitle) 오답 재시험",
+                setID: summary.setID,
+                cards: missedCards,
+                settings: store.settings
+            )
+        }
+        .buttonStyle(PeachSecondaryButtonStyle())
+        .disabled(summary.incorrectCount == 0)
+
+        Button("끝내기") {
+            quizRunner.endSession()
+        }
+        .buttonStyle(PeachSecondaryButtonStyle())
     }
 
     @ViewBuilder
     private func quizActionButtons(for session: QuizRunner.Session) -> some View {
         HStack(spacing: 12) {
             if case .reviewSuggested = session.feedback {
-                Button("정답 인정") {
+                Button("정답으로 볼게요") {
                     performPrimaryAction(for: session)
                 }
                 .buttonStyle(PeachPrimaryButtonStyle())
-                .help("애매한 답안을 정답으로 인정합니다.")
+                .platformHelp("이 답안을 정답으로 인정합니다.")
 
-                Button("오답 처리") {
+                Button("오답으로 둘게요") {
                     performSecondaryAction(for: session)
                 }
                 .buttonStyle(PeachSecondaryButtonStyle())
-                .help("애매한 답안을 오답으로 처리합니다.")
+                .platformHelp("이 답안을 오답으로 둡니다.")
 
                 Button("세션 종료") {
                     performTertiaryAction(for: session)
                 }
                 .buttonStyle(PeachSecondaryButtonStyle())
-                .help("현재 시험 세션을 종료하고 시작 화면으로 돌아갑니다.")
+                .platformHelp("현재 시험 세션을 종료하고 시작 화면으로 돌아갑니다.")
             } else {
                 Button(buttonLabel(for: session.feedback)) {
                     performPrimaryAction(for: session)
                 }
                 .buttonStyle(PeachPrimaryButtonStyle())
                 .disabled(submitDisabled(for: session))
-                .help("현재 답안을 제출하거나, 결과를 본 뒤 다음 문제로 이동합니다.")
+                .platformHelp("현재 답안을 제출하거나, 결과를 본 뒤 다음 문제로 이동합니다.")
 
                 Button("세션 종료") {
                     performSecondaryAction(for: session)
                 }
                 .buttonStyle(PeachSecondaryButtonStyle())
-                .help("현재 시험 세션을 종료하고 시작 화면으로 돌아갑니다.")
+                .platformHelp("현재 시험 세션을 종료하고 시작 화면으로 돌아갑니다.")
             }
         }
     }
@@ -508,20 +731,31 @@ struct QuizView: View {
         }
     }
 
+    private func dismissAnswerKeyboard() {
+        answerIsFocused = false
+    }
+
     private func installKeyboardMonitorIfNeeded() {
+        #if os(macOS)
         guard keyMonitor == nil else { return }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             handleKeyEvent(event)
         }
+        #endif
     }
 
     private func removeKeyboardMonitor() {
+        #if os(macOS)
         guard let keyMonitor else { return }
         NSEvent.removeMonitor(keyMonitor)
         self.keyMonitor = nil
+        #else
+        keyMonitor = nil
+        #endif
     }
 
+    #if os(macOS)
     private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
         guard let session = quizRunner.session, !session.isFinished else {
             return event
@@ -572,6 +806,7 @@ struct QuizView: View {
         let disallowedModifiers: NSEvent.ModifierFlags = [.shift, .option, .command, .control]
         return isReturnKey && modifiers.intersection(disallowedModifiers).isEmpty
     }
+    #endif
 
     private func isReviewDecisionState(_ feedback: QuizFeedback) -> Bool {
         if case .reviewSuggested = feedback {

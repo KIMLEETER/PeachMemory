@@ -5,7 +5,8 @@ import PackageDescription
 let package = Package(
     name: "PeachMemory",
     platforms: [
-        .macOS(.v13)
+        .macOS(.v13),
+        .iOS(.v17)
     ],
     products: [
         .executable(
@@ -16,6 +17,10 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "PeachMemory"
+        ),
+        .testTarget(
+            name: "PeachMemoryTests",
+            dependencies: ["PeachMemory"]
         )
     ]
 )

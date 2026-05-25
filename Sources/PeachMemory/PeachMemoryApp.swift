@@ -12,10 +12,14 @@ struct PeachMemoryApp: App {
                 .environmentObject(store)
                 .environmentObject(quizRunner)
                 .environmentObject(guideCenter)
-                .frame(minWidth: 1180, minHeight: 760)
+                #if os(macOS)
+                .frame(minWidth: 820, minHeight: 620)
+                #endif
                 .preferredColorScheme(store.settings.appearance.preferredColorScheme)
         }
+        #if os(macOS)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified)
+        #endif
     }
 }

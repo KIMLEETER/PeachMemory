@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 struct ScreenThemePalette {
@@ -54,14 +53,14 @@ extension AppScreen {
         case (.dashboard, .dark):
             return ScreenThemePalette(
                 accent: Color(red: 0.45, green: 0.66, blue: 0.56),
-                deepAccent: Color(red: 0.28, green: 0.41, blue: 0.35),
-                accentSoft: Color(red: 0.20, green: 0.28, blue: 0.24),
-                backgroundStart: Color(red: 0.10, green: 0.12, blue: 0.11),
-                backgroundMid: Color(red: 0.12, green: 0.17, blue: 0.14),
-                backgroundEnd: Color(red: 0.16, green: 0.22, blue: 0.18),
-                cardFill: Color.white.opacity(0.14),
-                cardStroke: Color(red: 0.45, green: 0.66, blue: 0.56).opacity(0.30),
-                secondaryButtonFill: Color.white.opacity(0.16),
+                deepAccent: Color(red: 0.63, green: 0.82, blue: 0.70),
+                accentSoft: Color(red: 0.22, green: 0.32, blue: 0.27),
+                backgroundStart: Color(red: 0.15, green: 0.18, blue: 0.16),
+                backgroundMid: Color(red: 0.12, green: 0.18, blue: 0.15),
+                backgroundEnd: Color(red: 0.20, green: 0.27, blue: 0.22),
+                cardFill: Color(red: 0.17, green: 0.21, blue: 0.18).opacity(0.92),
+                cardStroke: Color(red: 0.45, green: 0.66, blue: 0.56).opacity(0.24),
+                secondaryButtonFill: Color(red: 0.22, green: 0.28, blue: 0.24).opacity(0.92),
                 secondaryButtonText: Color(red: 0.78, green: 0.90, blue: 0.82),
                 shadow: Color.black.opacity(0.30)
             )
@@ -82,14 +81,14 @@ extension AppScreen {
         case (.library, .dark):
             return ScreenThemePalette(
                 accent: Color(red: 0.74, green: 0.51, blue: 0.35),
-                deepAccent: Color(red: 0.46, green: 0.31, blue: 0.22),
-                accentSoft: Color(red: 0.26, green: 0.19, blue: 0.15),
-                backgroundStart: Color(red: 0.12, green: 0.10, blue: 0.09),
-                backgroundMid: Color(red: 0.18, green: 0.14, blue: 0.11),
-                backgroundEnd: Color(red: 0.24, green: 0.18, blue: 0.14),
-                cardFill: Color.white.opacity(0.14),
-                cardStroke: Color(red: 0.74, green: 0.51, blue: 0.35).opacity(0.30),
-                secondaryButtonFill: Color.white.opacity(0.16),
+                deepAccent: Color(red: 0.94, green: 0.68, blue: 0.47),
+                accentSoft: Color(red: 0.31, green: 0.23, blue: 0.18),
+                backgroundStart: Color(red: 0.18, green: 0.14, blue: 0.12),
+                backgroundMid: Color(red: 0.23, green: 0.17, blue: 0.13),
+                backgroundEnd: Color(red: 0.30, green: 0.22, blue: 0.17),
+                cardFill: Color(red: 0.22, green: 0.17, blue: 0.14).opacity(0.92),
+                cardStroke: Color(red: 0.74, green: 0.51, blue: 0.35).opacity(0.24),
+                secondaryButtonFill: Color(red: 0.28, green: 0.21, blue: 0.16).opacity(0.92),
                 secondaryButtonText: Color(red: 0.90, green: 0.80, blue: 0.71),
                 shadow: Color.black.opacity(0.30)
             )
@@ -110,14 +109,14 @@ extension AppScreen {
         case (.quiz, .dark):
             return ScreenThemePalette(
                 accent: Color(red: 0.46, green: 0.60, blue: 0.95),
-                deepAccent: Color(red: 0.29, green: 0.41, blue: 0.72),
-                accentSoft: Color(red: 0.17, green: 0.22, blue: 0.33),
-                backgroundStart: Color(red: 0.08, green: 0.10, blue: 0.16),
-                backgroundMid: Color(red: 0.10, green: 0.14, blue: 0.24),
-                backgroundEnd: Color(red: 0.13, green: 0.18, blue: 0.31),
-                cardFill: Color.white.opacity(0.14),
-                cardStroke: Color(red: 0.46, green: 0.60, blue: 0.95).opacity(0.30),
-                secondaryButtonFill: Color.white.opacity(0.16),
+                deepAccent: Color(red: 0.68, green: 0.78, blue: 1.00),
+                accentSoft: Color(red: 0.20, green: 0.25, blue: 0.38),
+                backgroundStart: Color(red: 0.13, green: 0.15, blue: 0.23),
+                backgroundMid: Color(red: 0.13, green: 0.18, blue: 0.30),
+                backgroundEnd: Color(red: 0.17, green: 0.23, blue: 0.39),
+                cardFill: Color(red: 0.17, green: 0.20, blue: 0.30).opacity(0.92),
+                cardStroke: Color(red: 0.46, green: 0.60, blue: 0.95).opacity(0.24),
+                secondaryButtonFill: Color(red: 0.21, green: 0.25, blue: 0.36).opacity(0.92),
                 secondaryButtonText: Color(red: 0.82, green: 0.87, blue: 0.98),
                 shadow: Color.black.opacity(0.30)
             )
@@ -138,14 +137,14 @@ extension AppScreen {
         case (.notebook, .dark):
             return ScreenThemePalette(
                 accent: Color(red: 0.43, green: 0.67, blue: 0.76),
-                deepAccent: Color(red: 0.27, green: 0.45, blue: 0.53),
-                accentSoft: Color(red: 0.16, green: 0.24, blue: 0.28),
-                backgroundStart: Color(red: 0.08, green: 0.12, blue: 0.14),
-                backgroundMid: Color(red: 0.10, green: 0.17, blue: 0.20),
-                backgroundEnd: Color(red: 0.13, green: 0.21, blue: 0.25),
-                cardFill: Color.white.opacity(0.14),
-                cardStroke: Color(red: 0.43, green: 0.67, blue: 0.76).opacity(0.30),
-                secondaryButtonFill: Color.white.opacity(0.16),
+                deepAccent: Color(red: 0.67, green: 0.84, blue: 0.90),
+                accentSoft: Color(red: 0.18, green: 0.29, blue: 0.34),
+                backgroundStart: Color(red: 0.12, green: 0.17, blue: 0.19),
+                backgroundMid: Color(red: 0.13, green: 0.22, blue: 0.25),
+                backgroundEnd: Color(red: 0.17, green: 0.28, blue: 0.32),
+                cardFill: Color(red: 0.16, green: 0.23, blue: 0.26).opacity(0.92),
+                cardStroke: Color(red: 0.43, green: 0.67, blue: 0.76).opacity(0.24),
+                secondaryButtonFill: Color(red: 0.20, green: 0.29, blue: 0.32).opacity(0.92),
                 secondaryButtonText: Color(red: 0.79, green: 0.90, blue: 0.93),
                 shadow: Color.black.opacity(0.30)
             )
@@ -166,14 +165,14 @@ extension AppScreen {
         case (.settings, .dark):
             return ScreenThemePalette(
                 accent: Color(red: 0.80, green: 0.50, blue: 0.64),
-                deepAccent: Color(red: 0.53, green: 0.31, blue: 0.43),
-                accentSoft: Color(red: 0.25, green: 0.17, blue: 0.22),
-                backgroundStart: Color(red: 0.12, green: 0.08, blue: 0.11),
-                backgroundMid: Color(red: 0.18, green: 0.11, blue: 0.15),
-                backgroundEnd: Color(red: 0.24, green: 0.14, blue: 0.19),
-                cardFill: Color.white.opacity(0.14),
-                cardStroke: Color(red: 0.80, green: 0.50, blue: 0.64).opacity(0.30),
-                secondaryButtonFill: Color.white.opacity(0.16),
+                deepAccent: Color(red: 0.96, green: 0.68, blue: 0.79),
+                accentSoft: Color(red: 0.32, green: 0.22, blue: 0.27),
+                backgroundStart: Color(red: 0.19, green: 0.14, blue: 0.16),
+                backgroundMid: Color(red: 0.24, green: 0.16, blue: 0.20),
+                backgroundEnd: Color(red: 0.31, green: 0.20, blue: 0.25),
+                cardFill: Color(red: 0.23, green: 0.18, blue: 0.20).opacity(0.94),
+                cardStroke: Color(red: 0.80, green: 0.50, blue: 0.64).opacity(0.24),
+                secondaryButtonFill: Color(red: 0.30, green: 0.23, blue: 0.26).opacity(0.94),
                 secondaryButtonText: Color(red: 0.95, green: 0.81, blue: 0.87),
                 shadow: Color.black.opacity(0.30)
             )
@@ -189,22 +188,14 @@ enum PeachTheme {
     static let orange = Color(red: 0.949, green: 0.553, blue: 0.286)
     static let deepOrange = Color(red: 0.859, green: 0.412, blue: 0.180)
 
-    static let text = Color(
-        nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            return isDark
-                ? NSColor(calibratedRed: 0.98, green: 0.96, blue: 0.94, alpha: 1)
-                : NSColor(calibratedRed: 0.353, green: 0.220, blue: 0.141, alpha: 1)
-        }
+    static let text = Color.platformAdaptive(
+        light: (0.353, 0.220, 0.141),
+        dark: (0.98, 0.96, 0.94)
     )
 
-    static let softText = Color(
-        nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            return isDark
-                ? NSColor(calibratedRed: 0.90, green: 0.87, blue: 0.84, alpha: 1)
-                : NSColor(calibratedRed: 0.522, green: 0.376, blue: 0.282, alpha: 1)
-        }
+    static let softText = Color.platformAdaptive(
+        light: (0.522, 0.376, 0.282),
+        dark: (0.90, 0.87, 0.84)
     )
 
     static let success = Color(red: 0.290, green: 0.659, blue: 0.482)
